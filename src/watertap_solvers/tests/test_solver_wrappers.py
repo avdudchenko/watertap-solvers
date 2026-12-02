@@ -316,7 +316,7 @@ class TestPounceWaterTAP(TestIpoptWaterTAP):
         assert s.available()
 
     @pytest.mark.unit
-    def test_cyipopt_bound_relax_small(self, m2):
+    def test_cypounce_bound_relax_small(self, m2):
         # same as the cyipopt-watertap test, with cypounce-watertap
         s = pyo.SolverFactory("cypounce-watertap")
         m2.b.x.value = m2.b.factor
@@ -326,7 +326,7 @@ class TestPounceWaterTAP(TestIpoptWaterTAP):
         )
 
     @pytest.mark.unit
-    def test_cyipopt_watertap_with_grey_box(self):
+    def test_cypounce_watertap_with_grey_box(self):
         # same as the cyipopt-watertap test, with cypounce-watertap
         solver = pyo.SolverFactory("cypounce-watertap")
         assert solver.__class__ is CyPounceWaterTAP
