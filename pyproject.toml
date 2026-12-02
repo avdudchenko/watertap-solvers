@@ -19,6 +19,10 @@ testing = [
     "pytest",
     "ipython",
 ]
+pounce = [
+    "pounce-solver >= 0.19",
+    "pyomo-pounce >= 0.19",
+]
 
 [tool.setuptools_scm]
 # https://setuptools-scm.readthedocs.io/en/v8.1.0/extending/

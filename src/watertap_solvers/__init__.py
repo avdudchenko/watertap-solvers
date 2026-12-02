@@ -15,6 +15,9 @@ from idaes.core.solvers import SolverWrapper as _SolverWrapper
 # register the Pyomo components
 from ._base import IpoptWaterTAP
 from ._base import CyIpoptWaterTAP
+from ._base import PounceWaterTAP
+from ._base import CyPounceWaterTAP
+from . import _pounce_greybox  # registers the "cypounce" solver
 from ._base import create_debug_solver_wrapper
 
 

@@ -2,4 +2,4 @@ black==24.3.0
 pytest-cov
 coverage
 
---editable .[testing]
+--editable .[testing,pounce]

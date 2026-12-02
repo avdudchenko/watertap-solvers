@@ -10,6 +10,8 @@
 # "https://github.com/watertap-org/watertap/"
 #################################################################################
 
+import logging
+
 import pytest
 import pyomo.environ as pyo
 import idaes.core.util.scaling as iscale
@@ -20,7 +22,7 @@ from idaes.core.util.scaling import (
     constraints_with_scale_factor_generator,
 )
 from idaes.core.util.model_statistics import number_activated_objectives
-from watertap_solvers import IpoptWaterTAP
+from watertap_solvers import IpoptWaterTAP, PounceWaterTAP, CyPounceWaterTAP
 from watertap_solvers._base import _pyomo_nl_writer_log
 import watertap_solvers._base as solver_module
 
@@ -292,3 +294,108 @@ class TestIpoptWaterTAP:
         solver.options["hessian_approximation"] = "limited-memory"
         results = solver.solve(m, tee=True)
         pyo.assert_optimal_termination(results)
+
+
+@pytest.mark.skipif(
+    not PounceWaterTAP().available(exception_flag=False),
+    reason="pounce not available",
+)
+class TestPounceWaterTAP(TestIpoptWaterTAP):
+    # Reruns the IpoptWaterTAP tests with POUNCE as the base solver.
+
+    @pytest.fixture(scope="class")
+    def s(self):
+        return pyo.SolverFactory("pounce-watertap")
+
+    @pytest.mark.unit
+    def test_pyomo_registration(self, s):
+        assert s.__class__ is PounceWaterTAP
+
+    @pytest.mark.unit
+    def test_attribute_passthrough(self, s):
+        assert s.available()
+
+    @pytest.mark.unit
+    def test_cyipopt_bound_relax_small(self, m2):
+        # same as the cyipopt-watertap test, with cypounce-watertap
+        s = pyo.SolverFactory("cypounce-watertap")
+        m2.b.x.value = m2.b.factor
+        s.solve(m2, tee=True)
+        assert pyo.value(m2.b.x) == pytest.approx(
+            5.000000024092977e-17, abs=0, rel=1e-8
+        )
+
+    @pytest.mark.unit
+    def test_cyipopt_watertap_with_grey_box(self):
+        # same as the cyipopt-watertap test, with cypounce-watertap
+        solver = pyo.SolverFactory("cypounce-watertap")
+        assert solver.__class__ is CyPounceWaterTAP
+
+        from pyomo.contrib.pynumero.interfaces.external_grey_box import (
+            ExternalGreyBoxBlock,
+        )
+        from pyomo.contrib.pynumero.examples.external_grey_box.react_example.reactor_model_outputs import (
+            ReactorConcentrationsOutputModel,
+        )
+
+        m = pyo.ConcreteModel()
+        m.reactor = ExternalGreyBoxBlock(
+            external_model=ReactorConcentrationsOutputModel()
+        )
+        m.k1con = pyo.Constraint(expr=m.reactor.inputs["k1"] == 5 / 6)
+        m.k2con = pyo.Constraint(expr=m.reactor.inputs["k2"] == 5 / 3)
+        m.k3con = pyo.Constraint(expr=m.reactor.inputs["k3"] == 1 / 6000)
+        m.cafcon = pyo.Constraint(expr=m.reactor.inputs["caf"] == 10000)
+        m.obj = pyo.Objective(expr=m.reactor.outputs["cb"], sense=pyo.maximize)
+
+        solver.options["hessian_approximation"] = "limited-memory"
+        results = solver.solve(m, tee=True)
+        pyo.assert_optimal_termination(results)
+        assert results.solver.name == "cypounce"
+        # optimum of the pynumero maximize_cb_outputs example
+        assert pyo.value(m.reactor.inputs["sv"]) == pytest.approx(1.34381, rel=1e-3)
+        assert pyo.value(m.reactor.outputs["cb"]) == pytest.approx(1072.4372, rel=1e-3)
+
+    @pytest.mark.unit
+    def test_default_bound_relax_big(self, m2, s, caplog):
+        # The variable scaling factor here (1e-16) is below the POUNCE
+        # minimum, so the wrapper raises it to 1e-12 and warns.
+        m2.b.factor = 1.0e16
+        m2.b.x.value = 1.0e16
+        m2.b.x.lb = 0.5 * m2.b.factor
+        m2.b.x.ub = 1.5 * m2.b.factor
+        m2.b.scaling_factor[m2.b.x] = pyo.value(1.0 / m2.b.factor)
+        with caplog.at_level(logging.WARNING):
+            results = s.solve(m2, tee=True)
+        pyo.assert_optimal_termination(results)
+        assert "below the POUNCE minimum" in caplog.text
+        assert "b.x" in caplog.text
+        # the user's scaling factor is restored after the solve
+        assert m2.b.scaling_factor[m2.b.x] == pytest.approx(1.0e-16, rel=1e-12)
+        assert s._var_scaling_clamp_cache == []
+        assert pyo.value(m2.b.x) == pytest.approx(5.000000024092977e15, abs=0, rel=1e-8)
+
+    @pytest.mark.unit
+    def test_small_variable_scaling_restored_on_error(self, s):
+        m = pyo.ConcreteModel()
+        m.x = pyo.Var(initialize=0, bounds=(-1, 1))
+        m.c = pyo.Constraint(expr=pyo.log(m.x) == 0)
+        m.scaling_factor = pyo.Suffix(direction=pyo.Suffix.EXPORT)
+        m.scaling_factor[m.x] = 1e-20
+        # log(0) fails during the Jacobian evaluation for constraint scaling
+        with pytest.raises(RuntimeError):
+            s.solve(m)
+        assert m.scaling_factor[m.x] == 1e-20
+        assert s._var_scaling_clamp_cache == []
+
+    @pytest.mark.unit
+    def test_halt_on_ampl_error_not_passed_to_pounce(self, s):
+        m = pyo.ConcreteModel()
+        m.x = pyo.Var(initialize=2, bounds=(0, None))
+        m.c = pyo.Constraint(expr=m.x**2 == 4)
+        m.o = pyo.Objective(expr=m.x)
+        for value in ("yes", "no"):
+            results = s.solve(m, options={"halt_on_ampl_error": value})
+            pyo.assert_optimal_termination(results)
+        assert pyo.value(m.x) == pytest.approx(2.0, rel=1e-6)
+        assert "halt_on_ampl_error" not in s.options

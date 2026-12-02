@@ -108,3 +108,51 @@ jobs:
           name: coverage-report-${{ matrix.os }}
           path: coverage.xml
           if-no-files-found: error
+  reaktoro-pse:
+    # Grey-box check: runs reaktoro-pse models with cypounce-watertap
+    # (src/watertap_solvers/tests/test_reaktoro_pse_greybox.py), which the
+    # pytest job skips because it does not install reaktoro.
+    name: reaktoro-pse with pounce (${{ matrix.os }}/${{ matrix.python-version }})
+    runs-on: ${{ matrix.os-version }}
+    needs: [code-formatting]
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version:
+          - "3.12"
+        os:
+          - linux
+          - win64
+        include:
+          - os: linux
+            os-version: ubuntu-22.04
+          - os: win64
+            os-version: windows-2022
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: conda-incubator/setup-miniconda@v3
+        with:
+          auto-update-conda: true
+          miniforge-version: latest
+          python-version: ${{ matrix.python-version }}
+          channels: conda-forge
+          conda-remove-defaults: "true"
+          activate-environment: watertap-solvers-reaktoro
+      - name: Install
+        run: |
+          conda install --yes cyipopt reaktoro
+          pip install -r requirements-dev.txt
+          # --no-deps keeps watertap-solvers from this checkout; reaktoro-pse
+          # would otherwise pull watertap-solvers from PyPI over it
+          pip install --no-deps reaktoro-pse
+      - name: Check reaktoro-pse and pounce are installed
+        # the test skips (and the job would pass) if either is missing
+        run: |
+          python -c "import reaktoro_pse; print('reaktoro-pse', reaktoro_pse.__file__)"
+          python -c "import watertap_solvers as w; print('watertap-solvers', w.__file__); assert w.CyPounceWaterTAP().available(), 'pounce not available'"
+      - name: Run reaktoro-pse grey-box check
+        run: |
+          pytest --pyargs watertap_solvers.tests.test_reaktoro_pse_greybox -v -rs

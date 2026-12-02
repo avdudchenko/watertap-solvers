@@ -29,7 +29,8 @@ import logging
 import abc
 
 import pyomo.environ as pyo
-from pyomo.common.collections import Bunch
+from pyomo.common.collections import Bunch, ComponentSet
+from pyomo.common.errors import ApplicationError
 from pyomo.common.dependencies import attempt_import
 from pyomo.common.modeling import unique_component_name
 from pyomo.contrib.pynumero.asl import AmplInterface
@@ -44,6 +45,8 @@ from idaes.core.util.scaling import (
 from idaes.logger import getLogger
 
 IPython, IPython_available = attempt_import("IPython")
+# importing pyomo_pounce registers the "pounce" solver with the SolverFactory
+pyomo_pounce, pyomo_pounce_available = attempt_import("pyomo_pounce")
 
 _log = getLogger("watertap.core")
 
@@ -315,6 +318,116 @@ class CyIpoptWaterTAP(_WaterTAPSolverWrapper):
                 )
 
         return nlp
+
+
+# POUNCE refuses user-scaling variable factors below this value
+# (the whole solve fails with "Invalid Option"); Ipopt accepts them.
+_POUNCE_MIN_VAR_SCALING_FACTOR = 1e-12
+
+# Options used by the wrapper itself that POUNCE does not accept;
+# passing them to POUNCE fails the solve.
+_POUNCE_WRAPPER_ONLY_OPTIONS = ("halt_on_ampl_error",)
+
+
+@pyo.SolverFactory.register(
+    "pounce-watertap",
+    doc="The POUNCE NLP solver, with user-based variable and automatic Jacobian constraint scaling",
+)
+class PounceWaterTAP(IpoptWaterTAP):
+
+    name = "pounce-watertap"
+    base_solver = "pounce"
+
+    def __init__(self, **kwds):
+        # trigger the deferred import so "pounce" is registered
+        # before any attribute is passed through to the base solver
+        bool(pyomo_pounce_available)
+        super().__init__(**kwds)
+
+    def available(self, exception_flag=True):
+        if not pyomo_pounce_available:
+            if exception_flag:
+                raise ApplicationError(
+                    f"{self.name} requires the pyomo-pounce package "
+                    "(pip install pounce-solver pyomo-pounce)"
+                )
+            return False
+        return pyo.SolverFactory(self.base_solver).available(
+            exception_flag=exception_flag
+        )
+
+    def _set_options(self, solver):
+        for k, v in self.options.items():
+            if k in _POUNCE_WRAPPER_ONLY_OPTIONS:
+                continue
+            solver.options[k] = v
+
+    def _scale_constraints(self, blk):
+        # Clamp first so the Jacobian-based constraint scaling sees
+        # the same variable scaling POUNCE will apply.
+        self._clamp_variable_scaling_factors(blk)
+        return super()._scale_constraints(blk)
+
+    def _cleanup(self):
+        self._restore_variable_scaling_factors()
+        super()._cleanup()
+
+    def _clamp_variable_scaling_factors(self, blk):
+        self._var_scaling_clamp_cache = []
+        seen = ComponentSet()
+        for v in blk.component_data_objects(pyo.Var, descend_into=True):
+            if v in seen or v.fixed:
+                continue
+            seen.add(v)
+            sf = get_scaling_factor(v)
+            if sf is not None and 0 < sf < _POUNCE_MIN_VAR_SCALING_FACTOR:
+                self._var_scaling_clamp_cache.append((v, sf))
+                set_scaling_factor(v, _POUNCE_MIN_VAR_SCALING_FACTOR)
+        if self._var_scaling_clamp_cache:
+            n = len(self._var_scaling_clamp_cache)
+            smallest = min(sf for _, sf in self._var_scaling_clamp_cache)
+            names = ", ".join(v.name for v, _ in self._var_scaling_clamp_cache[:5])
+            if n > 5:
+                names += ", ..."
+            _log.warning(
+                f"{self.name}: {n} variable scaling factor(s) are below the POUNCE "
+                f"minimum of {_POUNCE_MIN_VAR_SCALING_FACTOR:g} (smallest: {smallest:g}) "
+                f"and were raised to {_POUNCE_MIN_VAR_SCALING_FACTOR:g} for this solve: "
+                f"{names}"
+            )
+
+    def _restore_variable_scaling_factors(self):
+        for v, sf in getattr(self, "_var_scaling_clamp_cache", ()):
+            set_scaling_factor(v, sf)
+        self._var_scaling_clamp_cache = []
+
+
+@pyo.SolverFactory.register(
+    "cypounce-watertap",
+    doc="The POUNCE NLP solver through PyNumero (supports ExternalGreyBoxBlock), with user-based variable and automatic Jacobian constraint scaling",
+)
+class CyPounceWaterTAP(PounceWaterTAP):
+
+    name = "cypounce-watertap"
+    base_solver = "cypounce"
+
+    def __init__(self, **kwds):
+        # "cypounce" needs only the pounce package, not pyomo-pounce
+        _WaterTAPSolverWrapper.__init__(self, **kwds)
+
+    def available(self, exception_flag=True):
+        return pyo.SolverFactory(self.base_solver).available(
+            exception_flag=exception_flag
+        )
+
+    def _set_options(self, solver):
+        for k, v in self.options.items():
+            if k in _POUNCE_WRAPPER_ONLY_OPTIONS:
+                continue
+            solver.config.options[k] = v
+
+    # handles ExternalGreyBoxBlocks when building the NLP for constraint scaling
+    _get_pyomo_nlp = CyIpoptWaterTAP._get_pyomo_nlp
 
 
 def _constraint_autoscale_large_jac(
