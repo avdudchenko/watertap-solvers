@@ -47,6 +47,18 @@ pounce, pounce_available = attempt_import("pounce")
 
 _log = getLogger("watertap.core")
 
+# Statuses POUNCE returns when it stops during setup, before the first
+# iteration. The returned x is then all zeros, not an iterate, so loading
+# it would overwrite the model's initial point.
+_SETUP_FAILURE_STATUSES = frozenset(
+    (
+        "Invalid_Option",
+        "Invalid_Problem_Definition",
+        "Not_Enough_Degrees_Of_Freedom",
+        "Insufficient_Memory",
+    )
+)
+
 
 class _SkipCyIpoptProblemInit(CyIpoptProblemInterface):
     # CyIpoptProblemInterface.__init__ creates a cyipopt.Problem (and requires
@@ -160,7 +172,12 @@ class PyomoCyPounceSolver(PyomoCyIpoptSolver):
         wall_time = timer.toc(None)
 
         results = SolverResults()
-        if config.load_solutions:
+        if info["status_msg"] in _SETUP_FAILURE_STATUSES:
+            _log.warning(
+                f"cypounce: POUNCE stopped before iterating ({info['status_msg']}); "
+                "no solution was loaded and the model values are unchanged"
+            )
+        elif config.load_solutions:
             nlp.set_primals(x)
             nlp.set_duals(info["mult_g"])
             nlp.load_state_into_pyomo(

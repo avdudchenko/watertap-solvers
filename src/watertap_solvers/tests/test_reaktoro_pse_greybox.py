@@ -39,7 +39,7 @@ def pounce_solvers(monkeypatch):
     """Make the example build cypounce-watertap instead of cyipopt-watertap.
 
     reaktoro-pse's helper sets all its usual options; only the linear solver
-    changes, as POUNCE does not provide MUMPS.
+    changes, from its default mumps to feral, which every POUNCE build has.
     """
     created = []
     real_helper = rkt_solver_module.get_cyipopt_watertap_solver

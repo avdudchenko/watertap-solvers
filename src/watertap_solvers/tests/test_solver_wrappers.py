@@ -399,3 +399,52 @@ class TestPounceWaterTAP(TestIpoptWaterTAP):
             pyo.assert_optimal_termination(results)
         assert pyo.value(m.x) == pytest.approx(2.0, rel=1e-6)
         assert "halt_on_ampl_error" not in s.options
+
+    @staticmethod
+    def _small_nlp():
+        m = pyo.ConcreteModel()
+        m.x = pyo.Var(initialize=3.0, bounds=(0, 10))
+        m.y = pyo.Var(initialize=2.0)
+        m.c = pyo.Constraint(expr=m.x + m.y == 4)
+        m.o = pyo.Objective(expr=(m.x - 1) ** 2 + m.y**2)
+        return m
+
+    @pytest.mark.unit
+    def test_cypounce_invalid_option_leaves_model_unchanged(self, caplog):
+        # an Ipopt linear solver this POUNCE build does not provide: POUNCE
+        # stops before iterating (Invalid_Option) and returns x = 0
+        m = self._small_nlp()
+        with caplog.at_level(logging.WARNING):
+            results = pyo.SolverFactory("cypounce-watertap").solve(
+                m, options={"linear_solver": "ma86"}
+            )
+        assert results.solver.message == "Invalid_Option"
+        assert not pyo.check_optimal_termination(results)
+        assert "no solution was loaded" in caplog.text
+        assert pyo.value(m.x) == 3.0
+        assert pyo.value(m.y) == 2.0
+
+    @pytest.mark.unit
+    def test_cypounce_setup_failure_leaves_model_unchanged(self, caplog):
+        # three equality constraints on two variables: POUNCE stops before
+        # iterating (Not_Enough_Degrees_Of_Freedom) and returns x = 0
+        m = self._small_nlp()
+        m.c2 = pyo.Constraint(expr=m.x - m.y == 1)
+        m.c3 = pyo.Constraint(expr=m.x == 2.0)
+        with caplog.at_level(logging.WARNING):
+            results = pyo.SolverFactory("cypounce-watertap").solve(m)
+        assert results.solver.message == "Not_Enough_Degrees_Of_Freedom"
+        assert not pyo.check_optimal_termination(results)
+        assert "no solution was loaded" in caplog.text
+        assert pyo.value(m.x) == 3.0
+        assert pyo.value(m.y) == 2.0
+
+    @pytest.mark.unit
+    def test_cypounce_setup_failure_no_solution_in_results(self):
+        m = self._small_nlp()
+        results = pyo.SolverFactory("cypounce").solve(
+            m, options={"linear_solver": "ma86"}, load_solutions=False
+        )
+        assert results.solver.message == "Invalid_Option"
+        assert len(results.solution) == 0
+        assert pyo.value(m.x) == 3.0

@@ -357,10 +357,14 @@ class PounceWaterTAP(IpoptWaterTAP):
         )
 
     def _set_options(self, solver):
-        for k, v in self.options.items():
-            if k in _POUNCE_WRAPPER_ONLY_OPTIONS:
-                continue
+        for k, v in self._pounce_options():
             solver.options[k] = v
+
+    def _pounce_options(self):
+        """The wrapper options to pass to POUNCE."""
+        for k, v in self.options.items():
+            if k not in _POUNCE_WRAPPER_ONLY_OPTIONS:
+                yield k, v
 
     def _scale_constraints(self, blk):
         # Clamp first so the Jacobian-based constraint scaling sees
@@ -421,9 +425,7 @@ class CyPounceWaterTAP(PounceWaterTAP):
         )
 
     def _set_options(self, solver):
-        for k, v in self.options.items():
-            if k in _POUNCE_WRAPPER_ONLY_OPTIONS:
-                continue
+        for k, v in self._pounce_options():
             solver.config.options[k] = v
 
     # handles ExternalGreyBoxBlocks when building the NLP for constraint scaling
