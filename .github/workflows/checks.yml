@@ -148,9 +148,14 @@ jobs:
           # --no-deps keeps watertap-solvers from this checkout; reaktoro-pse
           # would otherwise pull watertap-solvers from PyPI over it
           pip install --no-deps reaktoro-pse
-      - name: Check reaktoro-pse and pounce are installed
-        # the test skips (and the job would pass) if either is missing
+      - name: Set up IDAES solvers
+        # provides the PyNumero ASL library that PyomoNLP needs
         run: |
+          idaes get-extensions --verbose
+      - name: Check reaktoro-pse, pounce and PyNumero are installed
+        # the test skips (and the job would pass) if reaktoro-pse or pounce is missing
+        run: |
+          python -c "from pyomo.contrib.pynumero.asl import AmplInterface; assert AmplInterface.available(), 'PyNumero ASL library not available'"
           python -c "import reaktoro_pse; print('reaktoro-pse', reaktoro_pse.__file__)"
           python -c "import watertap_solvers as w; print('watertap-solvers', w.__file__); assert w.CyPounceWaterTAP().available(), 'pounce not available'"
       - name: Run reaktoro-pse grey-box check
