@@ -155,7 +155,9 @@ jobs:
       - name: Check reaktoro-pse, pounce and PyNumero are installed
         # the test skips (and the job would pass) if reaktoro-pse or pounce is missing
         run: |
-          python -c "from pyomo.contrib.pynumero.asl import AmplInterface; assert AmplInterface.available(), 'PyNumero ASL library not available'"
+          # importing idaes puts ~/.idaes/bin (where get-extensions installs
+          # pynumero_ASL) on PATH/LD_LIBRARY_PATH so Pyomo can find it
+          python -c "import idaes; from pyomo.contrib.pynumero.asl import AmplInterface; assert AmplInterface.available(), 'PyNumero ASL library not available'"
           python -c "import reaktoro_pse; print('reaktoro-pse', reaktoro_pse.__file__)"
           python -c "import watertap_solvers as w; print('watertap-solvers', w.__file__); assert w.CyPounceWaterTAP().available(), 'pounce not available'"
       - name: Run reaktoro-pse grey-box check
